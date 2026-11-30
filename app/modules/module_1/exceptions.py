@@ -11,7 +11,7 @@ class DepoHatasi(Exception):
         return f"[{self.hata_kodu}] {self.mesaj}"
 
 
-# Stok düşerken depoda yeterli ürün olmadığında fırlatılır
+# Stok düşerken depoda yeterli ürün olmadığı fırlatır
 class StokYetersizHatasi(DepoHatasi):
     # Mevcut ve istenen miktar bilgisini saklar
     def __init__(self, urun_adi, mevcut, istenen):
@@ -21,7 +21,7 @@ class StokYetersizHatasi(DepoHatasi):
         self.istenen = istenen
 
 
-# Negatif miktar, boş alan veya hatalı format girildiğinde fırlatılır
+# Negatif miktar boş alan veya hatalı format girildiğinde fırlatılır
 class GecersizVeriHatasi(DepoHatasi):
     # Hatalı alan adını ve açıklamayı saklar
     def __init__(self, alan, mesaj):

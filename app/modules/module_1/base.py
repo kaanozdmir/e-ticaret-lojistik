@@ -7,12 +7,13 @@ class StokUrunuBase(ABC):
     GECERLI_DURUMLAR = ("stokta", "kritik_stok", "tukendi")
     KRITIK_STOK_SINIRI = 10
 
-    # Ürün nesnesini temel alanlarla başlatır
-    def __init__(self, urun_id, sku, ad, miktar, raf_konumu, durum="stokta"):
+    # Ürün nesnesini temel alanlar ve ağırlık bilgisi
+    def __init__(self, urun_id, sku, ad, miktar, raf_konumu, birim_agirlik=1.0, durum="stokta"):
         self.urun_id = urun_id
         self.sku = sku
         self.ad = ad
         self._durum = "stokta"
+        self.birim_agirlik = birim_agirlik
         self.miktar = miktar
         self.raf_konumu = raf_konumu
         self.durum = durum
@@ -34,12 +35,12 @@ class StokUrunuBase(ABC):
     def sku(self):
         return self._sku
 
-    # SKU kodunun en az 3 karakter olmasını kontrol eder
+    # SKU kodunu doğrular ve büyük harfe çevirir
     @sku.setter
     def sku(self, deger):
         if not self.sku_gecerli_mi(deger):
             raise GecersizVeriHatasi("sku", "SKU en az 3 karakter olmalı.")
-        self._sku = deger.strip()
+        self._sku = deger.strip().upper()
 
     # Ürün adını döndürür
     @property
@@ -52,6 +53,18 @@ class StokUrunuBase(ABC):
         if not deger or not deger.strip():
             raise GecersizVeriHatasi("ad", "Ürün adı boş olamaz.")
         self._ad = deger.strip()
+
+    # Birim ağırlığı (kg) döndürür
+    @property
+    def birim_agirlik(self):
+        return self._birim_agirlik
+
+    # Birim ağırlığın sıfırdan büyük olmasını kontrol eder
+    @birim_agirlik.setter
+    def birim_agirlik(self, deger):
+        if deger <= 0:
+            raise GecersizVeriHatasi("birim_agirlik", "Ağırlık 0'dan büyük olmalı.")
+        self._birim_agirlik = round(float(deger), 2)
 
     # Stok miktarını döndürür
     @property
@@ -71,12 +84,12 @@ class StokUrunuBase(ABC):
     def raf_konumu(self):
         return self._raf_konumu
 
-    # Raf konumunun boş olmamasını kontrol eder
+    # Raf konumunun boş olmamasını kontrol eder ve büyük harfe çevirir
     @raf_konumu.setter
     def raf_konumu(self, deger):
         if not deger or not deger.strip():
             raise GecersizVeriHatasi("raf_konumu", "Raf konumu girilmeli.")
-        self._raf_konumu = deger.strip()
+        self._raf_konumu = deger.strip().upper()
 
     # Stok durumunu döndürür
     @property
@@ -117,6 +130,10 @@ class StokUrunuBase(ABC):
     def raf_degistir(self, yeni_raf):
         self.raf_konumu = yeni_raf
 
+    # Ürünün toplam ağırlığını hesaplar
+    def toplam_agirlik_hesapla(self):
+        return round(self._miktar * self._birim_agirlik, 2)
+
     # Tüm ürünler için kritik stok sınırını günceller
     @classmethod
     def kritik_sinir_degistir(cls, yeni_sinir):
@@ -146,6 +163,8 @@ class StokUrunuBase(ABC):
             "sku": self._sku,
             "ad": self._ad,
             "miktar": self._miktar,
+            "birim_agirlik": self._birim_agirlik,
+            "toplam_agirlik": self.toplam_agirlik_hesapla(),
             "raf_konumu": self._raf_konumu,
             "durum": self._durum,
             "tur": self.__class__.__name__,
