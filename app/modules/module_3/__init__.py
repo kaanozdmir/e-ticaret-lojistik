@@ -16,12 +16,15 @@ from app.modules.module_3.implementations import (
     DroneShipment,
     LockerShipment,
 )
+from app.modules.module_3.repository import ShipmentRepository, TrackingEvent
 
 __all__ = [
     "ShipmentBase",
     "CourierShipment",
     "LockerShipment",
     "DroneShipment",
+    "TrackingEvent",
+    "ShipmentRepository",
     "ShipmentError",
     "ShipmentValidationError",
     "InvalidWeightError",
