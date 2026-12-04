@@ -17,6 +17,7 @@ from app.modules.module_3.implementations import (
     LockerShipment,
 )
 from app.modules.module_3.repository import ShipmentRepository, TrackingEvent
+from app.modules.module_3.service import ShipmentService
 
 __all__ = [
     "ShipmentBase",
@@ -25,6 +26,7 @@ __all__ = [
     "DroneShipment",
     "TrackingEvent",
     "ShipmentRepository",
+    "ShipmentService",
     "ShipmentError",
     "ShipmentValidationError",
     "InvalidWeightError",
