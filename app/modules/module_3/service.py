@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 from app.modules.module_3.base import ShipmentBase
 from app.modules.module_3.exceptions import (
+    DeliveryConstraintError,
     InvalidStatusTransitionError,
     OrderNotPackedError,
     ShipmentNotFoundError,
@@ -263,6 +264,142 @@ class ShipmentService:
     # Belirli bir taşıyıcıya ait kargoları listeler
     def list_shipments_by_carrier(self, carrier: str) -> List[ShipmentBase]:
         return self._repository.filter_by_carrier(carrier)
+
+    # Kimliği verilen kargonun türüne göre gönderim ücretini polimorfik olarak hesaplar
+    def calculate_shipment_cost(self, shipment_id: str) -> float:
+        shipment = self._repository.get_by_id(shipment_id)
+        return shipment.calculate_shipping_cost()
+
+    # Farklı kargo türlerinden oluşan listenin toplam maliyetini çok biçimli hesaplar
+    def calculate_total_shipping_cost(self, shipments: Optional[List[ShipmentBase]] = None) -> float:
+        target_shipments = self._repository.list_all() if shipments is None else shipments
+        return round(sum(shipment.calculate_shipping_cost() for shipment in target_shipments), 2)
+
+    # Farklı kargo türleri için teslimat talimatlarını çok biçimli olarak derler
+    def generate_dispatch_instructions(self, shipments: Optional[List[ShipmentBase]] = None) -> List[Dict[str, Any]]:
+        target_shipments = self._repository.list_all() if shipments is None else shipments
+        instructions: List[Dict[str, Any]] = []
+        for shipment in target_shipments:
+            instructions.append(
+                {
+                    "shipment_id": shipment.shipment_id,
+                    "tracking_no": shipment.tracking_no,
+                    "shipment_type": shipment.get_shipment_type(),
+                    "carrier": shipment.carrier,
+                    "cost": shipment.calculate_shipping_cost(),
+                    "instruction": shipment.get_delivery_instructions(),
+                }
+            )
+        return instructions
+
+    # Tüm kargoların türe özgü kısıtlarını çok biçimli olarak denetleyip raporlar
+    def validate_all_shipments(self, shipments: Optional[List[ShipmentBase]] = None) -> Dict[str, List[Dict[str, Any]]]:
+        target_shipments = self._repository.list_all() if shipments is None else shipments
+        valid_records: List[Dict[str, Any]] = []
+        invalid_records: List[Dict[str, Any]] = []
+        for shipment in target_shipments:
+            try:
+                shipment.validate_delivery_constraints()
+                valid_records.append({"shipment_id": shipment.shipment_id, "shipment_type": shipment.get_shipment_type()})
+            except DeliveryConstraintError as exc:
+                invalid_records.append(
+                    {
+                        "shipment_id": shipment.shipment_id,
+                        "shipment_type": shipment.get_shipment_type(),
+                        "error": str(exc),
+                    }
+                )
+        return {"valid": valid_records, "invalid": invalid_records}
+
+    # Referans tarihe göre geciken kargoları gecikme süresine göre azalan sırada listeler
+    def list_delayed_shipments(
+        self,
+        reference_date: Optional[Union[date, str]] = None,
+        include_delivered: bool = True,
+    ) -> List[ShipmentBase]:
+        delayed = self._repository.filter_delayed(reference_date)
+        if not include_delivered:
+            delayed = [shipment for shipment in delayed if shipment.status != "delivered"]
+        return sorted(delayed, key=lambda item: item.days_overdue(reference_date), reverse=True)
+
+    # Geciken kargolar için özet rapor satırları üretir
+    def get_delay_summary(
+        self,
+        reference_date: Optional[Union[date, str]] = None,
+        include_delivered: bool = True,
+    ) -> List[Dict[str, Any]]:
+        delayed = self.list_delayed_shipments(reference_date=reference_date, include_delivered=include_delivered)
+        return [
+            {
+                "shipment_id": shipment.shipment_id,
+                "tracking_no": shipment.tracking_no,
+                "carrier": shipment.carrier,
+                "shipment_type": shipment.get_shipment_type(),
+                "status": shipment.status,
+                "expected_delivery_date": shipment.expected_delivery_date.isoformat(),
+                "days_overdue": shipment.days_overdue(reference_date),
+            }
+            for shipment in delayed
+        ]
+
+    # Taşıyıcı firmalara göre teslimat, gecikme, ağırlık ve maliyet performans raporu üretir
+    def generate_carrier_performance_report(
+        self,
+        reference_date: Optional[Union[date, str]] = None,
+    ) -> Dict[str, Dict[str, Any]]:
+        grouped: Dict[str, List[ShipmentBase]] = {}
+        for shipment in self._repository.list_all():
+            grouped.setdefault(shipment.carrier, []).append(shipment)
+        report: Dict[str, Dict[str, Any]] = {}
+        for carrier_name, items in sorted(grouped.items()):
+            total = len(items)
+            preparing_count = sum(1 for item in items if item.status == "preparing")
+            in_transit_count = sum(1 for item in items if item.status == "in_transit")
+            delivered_count = sum(1 for item in items if item.status == "delivered")
+            failed_count = sum(1 for item in items if item.status == "failed")
+            delayed_count = sum(1 for item in items if item.is_delayed(reference_date))
+            on_time_delivered = sum(1 for item in items if item.status == "delivered" and not item.is_delayed(reference_date))
+            total_weight = round(sum(item.weight_kg for item in items), 2)
+            total_cost = self.calculate_total_shipping_cost(items)
+            report[carrier_name] = {
+                "total_shipments": total,
+                "preparing_count": preparing_count,
+                "in_transit_count": in_transit_count,
+                "delivered_count": delivered_count,
+                "failed_count": failed_count,
+                "delayed_count": delayed_count,
+                "on_time_delivered_count": on_time_delivered,
+                "delivery_success_rate": round((delivered_count / total) * 100.0, 2),
+                "on_time_rate": round((on_time_delivered / delivered_count) * 100.0, 2) if delivered_count > 0 else 0.0,
+                "total_weight_kg": total_weight,
+                "average_weight_kg": round(total_weight / total, 2),
+                "total_shipping_cost": total_cost,
+                "average_shipping_cost": round(total_cost / total, 2),
+            }
+        return report
+
+    # Kargo türlerine göre adet, ağırlık ve maliyet dağılım raporu üretir
+    def generate_type_breakdown_report(self) -> Dict[str, Dict[str, Any]]:
+        grouped: Dict[str, List[ShipmentBase]] = {}
+        for shipment in self._repository.list_all():
+            grouped.setdefault(shipment.get_shipment_type(), []).append(shipment)
+        breakdown: Dict[str, Dict[str, Any]] = {}
+        for type_name, items in sorted(grouped.items()):
+            total = len(items)
+            total_weight = round(sum(item.weight_kg for item in items), 2)
+            total_cost = self.calculate_total_shipping_cost(items)
+            breakdown[type_name] = {
+                "count": total,
+                "total_weight_kg": total_weight,
+                "total_shipping_cost": total_cost,
+                "average_shipping_cost": round(total_cost / total, 2),
+            }
+        return breakdown
+
+    # Servisin desteklediği kargo türü anahtarlarını döndürür
+    @classmethod
+    def get_supported_types(cls) -> Tuple[str, ...]:
+        return cls.SUPPORTED_TYPES
 
     # Yeni oluşturulan kargoyu depoya kaydeder ve başlangıç takip olayını ekler
     def _register_new_shipment(self, shipment: ShipmentBase, initial_location: str) -> None:
