@@ -462,3 +462,119 @@ class OrderService:
         order = self._repository.get_by_id_or_raise(order_id)
         order.add_item(item)
         return self._repository.update(order)
+
+    # ÇOK BİÇİMLİLİK ÖRNEĞİ 1: Farklı sipariş türlerinin nihai tutarını ortak arayüzle hesaplar
+    def calculate_order_amount(self, order_id: str) -> float:
+        order = self._repository.get_by_id_or_raise(order_id)
+        return order.calculate_final_amount()
+
+    # ÇOK BİÇİMLİLİK ÖRNEĞİ 1 (Toplu): Verilen tüm sipariş nesnelerinin toplam tutarını hesaplar
+    def calculate_batch_revenue(self, orders: List[OrderBase], exclude_cancelled: bool = True) -> float:
+        total = 0.0
+        for order in orders:
+            if exclude_cancelled and order.status == OrderStatus.CANCELLED:
+                continue
+            total += order.calculate_final_amount()
+        return round(total, 2)
+
+    # ÇOK BİÇİMLİLİK ÖRNEĞİ 2: Her sipariş türünün kendi teslimat özetini satır listesi olarak üretir
+    def build_delivery_dispatch_lines(self, orders: List[OrderBase]) -> List[str]:
+        lines = []
+        for order in orders:
+            summary = order.get_delivery_summary()
+            amount = OrderBase.format_currency(order.calculate_final_amount())
+            lines.append(f"{order.order_id} | {order.customer_name} | {OrderStatus.label(order.status)} | {amount} | {summary}")
+        return lines
+
+    # Belirli müşteriye ait tüm siparişleri listeler
+    def list_orders_by_customer(self, customer_name: str, exact: bool = False) -> List[OrderBase]:
+        return self._repository.filter_by_customer(customer_name, exact=exact)
+
+    # Belirli müşterinin iptal edilmemiş toplam harcamasını hesaplar
+    def get_customer_total_spending(self, customer_name: str) -> float:
+        customer_orders = self._repository.filter_by_customer(customer_name, exact=True)
+        return self.calculate_batch_revenue(customer_orders, exclude_cancelled=True)
+
+    # Kargoya verilmeye hazır paketlenmiş tüm siparişleri listeler
+    def list_ready_for_shipment(self) -> List[OrderBase]:
+        return self._repository.filter_by_status(OrderStatus.PACKED)
+
+    # Belirli bir gün için detaylı özet ve çok biçimli teslimat satırları içeren rapor üretir
+    def generate_daily_report(self, report_date: str) -> Dict[str, Any]:
+        valid_date = OrderAddress.validate_iso_date(report_date)
+        daily_orders = self._repository.filter_by_date(valid_date)
+        by_type: Dict[str, int] = {"standard": 0, "express": 0, "corporate": 0}
+        by_status: Dict[str, int] = {status: 0 for status in OrderStatus.VALID_STATUSES}
+        for order in daily_orders:
+            kind = order.order_type_name()
+            by_type[kind] = by_type.get(kind, 0) + 1
+            by_status[order.status] = by_status.get(order.status, 0) + 1
+        active_revenue = self.calculate_batch_revenue(daily_orders, exclude_cancelled=True)
+        cancelled_count = by_status[OrderStatus.CANCELLED]
+        active_count = len(daily_orders) - cancelled_count
+        avg_order_value = round(active_revenue / active_count, 2) if active_count > 0 else 0.0
+        return {
+            "report_date": valid_date,
+            "total_orders": len(daily_orders),
+            "active_orders": active_count,
+            "cancelled_orders": cancelled_count,
+            "total_revenue": active_revenue,
+            "average_order_value": avg_order_value,
+            "breakdown_by_type": by_type,
+            "breakdown_by_status": by_status,
+            "dispatch_lines": self.build_delivery_dispatch_lines(daily_orders),
+        }
+
+    # Siparişten belirli bir SKU kalemini çıkarır ve depoyu günceller
+    def remove_item_from_order(self, order_id: str, sku: str) -> OrderBase:
+        order = self._repository.get_by_id_or_raise(order_id)
+        order.remove_item(sku)
+        return self._repository.update(order)
+
+    # En çok harcama yapan müşterileri azalan tutara göre sıralayarak döndürür
+    def get_top_customers(self, limit: int = 5) -> List[Dict[str, Any]]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise OrderValidationError("Limit pozitif tam sayı olmalıdır", "limit")
+        totals: Dict[str, float] = {}
+        counts: Dict[str, int] = {}
+        for order in self._repository.list_all():
+            if order.status == OrderStatus.CANCELLED:
+                continue
+            name = order.customer_name
+            totals[name] = round(totals.get(name, 0.0) + order.calculate_final_amount(), 2)
+            counts[name] = counts.get(name, 0) + 1
+        ranked = sorted(totals.items(), key=lambda pair: pair[1], reverse=True)[:limit]
+        return [{"customer_name": name, "order_count": counts[name], "total_spending": total} for name, total in ranked]
+
+    # Sipariş türlerine göre adet ve toplam ciro özetini sözlük olarak üretir
+    def get_revenue_by_order_type(self) -> Dict[str, Dict[str, float]]:
+        summary: Dict[str, Dict[str, float]] = {
+            "standard": {"count": 0, "revenue": 0.0},
+            "express": {"count": 0, "revenue": 0.0},
+            "corporate": {"count": 0, "revenue": 0.0},
+        }
+        for order in self._repository.list_all():
+            if order.status == OrderStatus.CANCELLED:
+                continue
+            kind = order.order_type_name()
+            summary[kind]["count"] += 1
+            summary[kind]["revenue"] = round(summary[kind]["revenue"] + order.calculate_final_amount(), 2)
+        return summary
+
+    # Günlük rapor sözlüğünü ekrana basılabilir biçimli metne dönüştürür
+    @staticmethod
+    def format_daily_report(report: Dict[str, Any]) -> str:
+        lines = [
+            f"=== GÜNLÜK SİPARİŞ RAPORU ({report['report_date']}) ===",
+            f"Toplam Sipariş : {report['total_orders']} (Aktif: {report['active_orders']}, İptal: {report['cancelled_orders']})",
+            f"Toplam Ciro    : {OrderBase.format_currency(report['total_revenue'])}",
+            f"Ortalama Sepet : {OrderBase.format_currency(report['average_order_value'])}",
+            f"Tür Dağılımı   : {report['breakdown_by_type']}",
+            f"Durum Dağılımı : {report['breakdown_by_status']}",
+            "--- Teslimat ve Tutar Detayları ---",
+        ]
+        if report["dispatch_lines"]:
+            lines.extend(report["dispatch_lines"])
+        else:
+            lines.append("Bu tarihte kayıtlı sipariş bulunmamaktadır.")
+        return "\n".join(lines)
