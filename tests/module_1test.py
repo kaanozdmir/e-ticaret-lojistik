@@ -1,0 +1,161 @@
+from app.modules.module_1.base import StokUrunuBase
+from app.modules.module_1.exceptions import (
+    AyniKayitHatasi,
+    GecersizVeriHatasi,
+    StokYetersizHatasi,
+    UrunBulunamadiHatasi,
+)
+from app.modules.module_1.implementations import (
+    AgirYukUrunu,
+    KirilabilirUrun,
+    SogukZincirUrun,
+    StandartUrun,
+    TehlikeliMaddeUrunu,
+)
+from app.modules.module_1.raporlama import DepoRaporlayici
+from app.modules.module_1.repository import DepoRepository
+from app.modules.module_1.service import DepoServisi
+
+# Test sonuçlarını takip etmek için sayaç sözlüğü
+TEST_SONUCLARI = {"basarili": 0, "basarisiz": 0}
+
+
+# Verilen koşulu kontrol eder ve sonucu ekrana yazar
+def kontrol_et(test_adi, kosul):
+    if kosul:
+        TEST_SONUCLARI["basarili"] += 1
+        print(f"[BASARILI] {test_adi}")
+    else:
+        TEST_SONUCLARI["basarisiz"] += 1
+        print(f"[BASARISIZ] {test_adi}")
+
+
+# Beklenen hatanın fırlatılıp fırlatılmadığını kontrol eder
+def hata_kontrol_et(test_adi, fonksiyon, beklenen_hata):
+    try:
+        fonksiyon()
+        kontrol_et(test_adi, False)
+    except beklenen_hata:
+        kontrol_et(test_adi, True)
+    except Exception:
+        kontrol_et(test_adi, False)
+
+
+# Ürün sınıflarının oluşturulmasını ve doğrulamalarını test eder
+def test_urun_siniflari():
+    print("\n--- 1. ÜRÜN SINIFLARI VE DOĞRULAMA TESTLERİ ---")
+    u1 = StandartUrun("T01", "std-01", "Koli", 20, "a-01", 1.5, 2.0)
+    kontrol_et("SKU büyük harfe çevrildi", u1.sku == "STD-01")
+    kontrol_et("Raf konumu büyük harfe çevrildi", u1.raf_konumu == "A-01")
+    kontrol_et("Toplam ağırlık doğru hesaplandı", u1.toplam_agirlik_hesapla() == 30.0)
+    kontrol_et("Standart ürün maliyeti doğru", u1.depolama_maliyeti_hesapla() == 40.0)
+
+    u2 = KirilabilirUrun("T02", "KRL-02", "Vazo", 10, "B-01", 1.0, 2)
+    kontrol_et("Kırılabilir ürün maliyeti doğru", u2.depolama_maliyeti_hesapla() == 70.0)
+
+    u3 = SogukZincirUrun("T03", "SGC-03", "Et", 5, "C-01", 2.0, -10.0)
+    kontrol_et("Soğuk zincir maliyeti doğru", u3.depolama_maliyeti_hesapla() == 47.5)
+
+    u4 = TehlikeliMaddeUrunu("T04", "THL-04", "Asit", 10, "D-01", 3.0, "kimyasal")
+    kontrol_et("Tehlikeli madde maliyeti doğru", u4.depolama_maliyeti_hesapla() == 95.0)
+
+    u5 = AgirYukUrunu("T05", "AGR-05", "Motor", 2, "Z-01", 20.0, True)
+    kontrol_et("Ağır yük maliyeti doğru", u5.depolama_maliyeti_hesapla() == 36.0)
+
+    u1.stok_azalt(15)
+    kontrol_et("Kritik stok durumu güncellendi", u1.durum == "kritik_stok")
+    u1.stok_azalt(5)
+    kontrol_et("Tükendi durumu güncellendi", u1.durum == "tukendi")
+
+    hata_kontrol_et("Kısa SKU hatası", lambda: StandartUrun("T99", "AB", "Test", 5, "A-01"), GecersizVeriHatasi)
+    hata_kontrol_et("Negatif miktar hatası", lambda: StandartUrun("T99", "TST-1", "Test", -1, "A-01"), GecersizVeriHatasi)
+    hata_kontrol_et("Yetersiz stok düşme hatası", lambda: u1.stok_azalt(1), StokYetersizHatasi)
+    hata_kontrol_et("Hatalı hassasiyet seviyesi", lambda: KirilabilirUrun("T99", "KRL-9", "Cam", 5, "B-1", 1.0, 5), GecersizVeriHatasi)
+    hata_kontrol_et("Ağır yük alt sınır hatası", lambda: AgirYukUrunu("T99", "AGR-9", "Hafif", 2, "Z-1", 10.0), GecersizVeriHatasi)
+    kontrol_et("SKU doğrulama staticmethod çalışıyor", StokUrunuBase.sku_gecerli_mi("ABC"))
+    kontrol_et("Kısa SKU staticmethod False döndü", not StokUrunuBase.sku_gecerli_mi("AB"))
+
+# Repository ekleme, bulma, filtreleme ve silme işlemlerini test eder
+def test_repository():
+    print("\n--- 2. REPOSITORY TESTLERİ ---")
+    repo = DepoRepository()
+    u1 = StandartUrun("R01", "REP-01", "Defter", 50, "A-01")
+    u2 = KirilabilirUrun("R02", "REP-02", "Bardak", 12, "B-02")
+
+    repo.ekle(u1)
+    repo.ekle(u2)
+    kontrol_et("Toplam çeşit sayısı doğru", repo.toplam_cesit_sayisi() == 2)
+    kontrol_et("Toplam stok adedi doğru", repo.toplam_stok_adedi() == 62)
+    kontrol_et("ID ile bulma çalışıyor", repo.id_ile_bul("R01").sku == "REP-01")
+    kontrol_et("SKU ile bulma çalışıyor", repo.sku_ile_bul("rep-02").urun_id == "R02")
+    kontrol_et("Konuma göre filtreleme doğru", len(repo.konuma_gore_filtrele("A-01")) == 1)
+    kontrol_et("Türe göre filtreleme doğru", len(repo.turune_gore_filtrele(KirilabilirUrun)) == 1)
+
+    hata_kontrol_et("Aynı ID ekleme hatası", lambda: repo.ekle(u1), AyniKayitHatasi)
+    hata_kontrol_et("Olmayan ID bulma hatası", lambda: repo.id_ile_bul("YOK"), UrunBulunamadiHatasi)
+
+    repo.sil("R01")
+    kontrol_et("Silme sonrası çeşit sayısı 1", repo.toplam_cesit_sayisi() == 1)
+    repo.temizle()
+    kontrol_et("Temizle sonrası depo boş", repo.toplam_cesit_sayisi() == 0)
+
+
+# Servis iş kurallarını, kapasite kontrolünü ve işlem geçmişini test eder
+def test_servis():
+    print("\n--- 3. SERVİS TESTLERİ ---")
+    servis = DepoServisi.kapasite_ile_olustur("Test Deposu", 100)
+    u1 = StandartUrun("S01", "SRV-01", "Kutu", 40, "A-01", 2.0)
+    servis.urun_ekle(u1)
+
+    servis.stok_artir("S01", 20)
+    kontrol_et("Stok artırma doğru", servis.sku_ile_ara("SRV-01").miktar == 60)
+
+    servis.stok_azalt("S01", 55)
+    kontrol_et("Stok azaltma doğru", servis.sku_ile_ara("SRV-01").miktar == 5)
+    kontrol_et("Kritik ürün listesi dolu", len(servis.kritik_urunleri_listele()) == 1)
+
+    servis.raf_tasi("S01", "C-05")
+    kontrol_et("Raf taşıma doğru", servis.sku_ile_ara("SRV-01").raf_konumu == "C-05")
+
+    hata_kontrol_et("Kapasite aşımı hatası", lambda: servis.stok_artir("S01", 200), GecersizVeriHatasi)
+    hata_kontrol_et("Stoktan fazla azaltma hatası", lambda: servis.stok_azalt("S01", 99), GecersizVeriHatasi)
+    hata_kontrol_et("Olmayan SKU arama hatası", lambda: servis.sku_ile_ara("YOK-99"), UrunBulunamadiHatasi)
+
+    gecmis = servis.islem_gecmisini_getir()
+    kontrol_et("İşlem geçmişi kaydedildi", len(gecmis) == 4)
+
+
+# Raporlayıcı metotlarının çıktılarını test eder
+def test_raporlama():
+    print("\n--- 4. RAPORLAMA TESTLERİ ---")
+    servis = DepoServisi.kapasite_ile_olustur("Rapor Deposu", 200)
+    servis.urun_ekle(StandartUrun("P01", "RAP-01", "Kağıt", 50, "A-01", 1.0))
+    servis.urun_ekle(AgirYukUrunu("P02", "RAP-02", "Palet", 2, "Z-01", 30.0))
+
+    rapor = DepoRaporlayici(servis)
+    dagilim = rapor.tur_bazli_dagilim()
+    kontrol_et("Tür bazlı dağılım 2 tür içeriyor", len(dagilim) == 2)
+
+    en_agir = rapor.en_agir_urunler(limit=1)
+    kontrol_et("En ağır ürün doğru sıralandı", en_agir[0]["sku"] == "RAP-02")
+
+    metin = rapor.metin_raporu_olustur()
+    kontrol_et("Metin raporu depo adını içeriyor", "RAPOR DEPOSU" in metin)
+
+    json_cikti = rapor.json_raporu_olustur()
+    kontrol_et("JSON raporu üretildi", "RAP-01" in json_cikti)
+
+
+# Tüm test gruplarını sırayla çalıştırır ve özeti yazdırır
+def tum_testleri_calistir():
+    print("=== MODÜL 1 SENARYO TESTLERİ BAŞLIYOR ===")
+    test_urun_siniflari()
+    test_repository()
+    test_servis()
+    test_raporlama()
+    toplam = TEST_SONUCLARI["basarili"] + TEST_SONUCLARI["basarisiz"]
+    print(f"\n=== TEST ÖZETİ: {TEST_SONUCLARI['basarili']}/{toplam} BAŞARILI ===")
+
+
+if __name__ == "__main__":
+    tum_testleri_calistir()
