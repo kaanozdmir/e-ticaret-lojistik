@@ -4,7 +4,15 @@ from app.modules.module_1.exceptions import (
     GecersizVeriHatasi,
     UrunBulunamadiHatasi,
 )
-
+import json
+import os
+from app.modules.module_1.implementations import (
+    AgirYukUrunu,
+    KirilabilirUrun,
+    SogukZincirUrun,
+    StandartUrun,
+    TehlikeliMaddeUrunu,
+)
 
 # Depodaki ürün kayıtlarını bellekte yöneten repository sınıfı
 class DepoRepository:
@@ -106,3 +114,127 @@ class DepoRepository:
     def temizle(self):
         self._urunler.clear()
         self._sku_indeksi.clear()
+        
+# Ürün nesnesini alt sınıf alanlarıyla birlikte sözlüğe çevirir
+    def _urunu_sozluge_cevir(self, urun):
+        veri = urun.sozluge_cevir()
+        if isinstance(urun, StandartUrun):
+            veri["birim_maliyet"] = urun.birim_maliyet
+        elif isinstance(urun, KirilabilirUrun):
+            veri["hassasiyet_seviyesi"] = urun.hassasiyet_seviyesi
+        elif isinstance(urun, SogukZincirUrun):
+            veri["hedef_sicaklik"] = urun.hedef_sicaklik
+        elif isinstance(urun, TehlikeliMaddeUrunu):
+            veri["tehlike_sinifi"] = urun.tehlike_sinifi
+        elif isinstance(urun, AgirYukUrunu):
+            veri["forklift_gerekli"] = urun.forklift_gerekli
+        return veri
+
+    # Sözlük verisinden ilgili alt sınıfa ait ürün nesnesi üretir
+    def _sozlukten_urun_olustur(self, veri):
+        tur = veri.get("tur")
+        ortak = (
+            veri["urun_id"],
+            veri["sku"],
+            veri["ad"],
+            veri["miktar"],
+            veri["raf_konumu"],
+            veri["birim_agirlik"],
+        )
+        if tur == "StandartUrun":
+            return StandartUrun(*ortak, veri.get("birim_maliyet", 2.5))
+        if tur == "KirilabilirUrun":
+            return KirilabilirUrun(*ortak, veri.get("hassasiyet_seviyesi", 1))
+        if tur == "SogukZincirUrun":
+            return SogukZincirUrun(*ortak, veri.get("hedef_sicaklik", 4.0))
+        if tur == "TehlikeliMaddeUrunu":
+            return TehlikeliMaddeUrunu(*ortak, veri.get("tehlike_sinifi", "kimyasal"))
+        if tur == "AgirYukUrunu":
+            return AgirYukUrunu(*ortak, veri.get("forklift_gerekli", True))
+        raise GecersizVeriHatasi("tur", f"Bilinmeyen ürün türü: {tur}")
+
+    # Depodaki tüm ürünleri JSON dosyasına kaydeder
+    def json_kaydet(self, dosya_yolu):
+        if not dosya_yolu or not str(dosya_yolu).strip():
+            raise GecersizVeriHatasi("dosya_yolu", "Dosya yolu boş olamaz.")
+        kayitlar = [self._urunu_sozluge_cevir(u) for u in self._urunler.values()]
+        with open(dosya_yolu, "w", encoding="utf-8") as dosya:
+            json.dump(kayitlar, dosya, ensure_ascii=False, indent=2)
+        return len(kayitlar)
+
+    # JSON dosyasındaki ürünleri okuyup depoya yükler
+    def json_yukle(self, dosya_yolu):
+        if not dosya_yolu or not os.path.exists(dosya_yolu):
+            raise GecersizVeriHatasi("dosya_yolu", f"Dosya bulunamadı: {dosya_yolu}")
+        with open(dosya_yolu, "r", encoding="utf-8") as dosya:
+            kayitlar = json.load(dosya)
+        self.temizle()
+        for veri in kayitlar:
+            urun = self._sozlukten_urun_olustur(veri)
+            self.ekle(urun)
+        return len(kayitlar)
+
+    # Ürün adında büyük/küçük harf duyarsız arama yapar
+    def ada_gore_ara(self, arama_metni):
+        if not arama_metni or not str(arama_metni).strip():
+            raise GecersizVeriHatasi("arama_metni", "Arama metni boş olamaz.")
+        aranan = str(arama_metni).strip().lower()
+        return [u for u in self._urunler.values() if aranan in u.ad.lower()]
+
+    # Belirtilen stok miktarı aralığındaki ürünleri filtreler
+    def miktar_araligina_gore_filtrele(self, min_miktar=0, max_miktar=None):
+        if min_miktar < 0:
+            raise GecersizVeriHatasi("min_miktar", "Minimum miktar negatif olamaz.")
+        if max_miktar is not None and max_miktar < min_miktar:
+            raise GecersizVeriHatasi("max_miktar", "Maksimum miktar minimumdan küçük olamaz.")
+        sonuc = []
+        for urun in self._urunler.values():
+            if urun.miktar < min_miktar:
+                continue
+            if max_miktar is not None and urun.miktar > max_miktar:
+                continue
+            sonuc.append(urun)
+        return sonuc
+
+    # Belirtilen toplam ağırlık (kg) aralığındaki ürünleri filtreler
+    def agirlik_araligina_gore_filtrele(self, min_agirlik=0.0, max_agirlik=None):
+        if min_agirlik < 0:
+            raise GecersizVeriHatasi("min_agirlik", "Minimum ağırlık negatif olamaz.")
+        if max_agirlik is not None and max_agirlik < min_agirlik:
+            raise GecersizVeriHatasi("max_agirlik", "Maksimum ağırlık minimumdan küçük olamaz.")
+        sonuc = []
+        for urun in self._urunler.values():
+            agirlik = urun.toplam_agirlik_hesapla()
+            if agirlik < min_agirlik:
+                continue
+            if max_agirlik is not None and agirlik > max_agirlik:
+                continue
+            sonuc.append(urun)
+        return sonuc
+
+    # Birden fazla kritere göre ürünleri aynı anda filtreler
+    def coklu_filtrele(self, durum=None, raf_konumu=None, urun_sinifi=None, arama_metni=None):
+        sonuc = list(self._urunler.values())
+        if durum is not None:
+            sonuc = [u for u in sonuc if u.durum == durum]
+        if raf_konumu is not None:
+            hedef_raf = str(raf_konumu).strip().upper()
+            sonuc = [u for u in sonuc if u.raf_konumu == hedef_raf]
+        if urun_sinifi is not None:
+            sonuc = [u for u in sonuc if isinstance(u, urun_sinifi)]
+        if arama_metni is not None:
+            aranan = str(arama_metni).strip().lower()
+            sonuc = [u for u in sonuc if aranan in u.ad.lower()]
+        return sonuc
+
+    # Ürünleri ad, miktar, ağırlık veya maliyete göre sıralar
+    def sirala(self, olcut="ad", ters=False):
+        olcutler = {
+            "ad": lambda u: u.ad.lower(),
+            "miktar": lambda u: u.miktar,
+            "agirlik": lambda u: u.toplam_agirlik_hesapla(),
+            "maliyet": lambda u: u.depolama_maliyeti_hesapla(),
+        }
+        if olcut not in olcutler:
+            raise GecersizVeriHatasi("olcut", f"Geçersiz sıralama ölçütü: {olcut}")
+        return sorted(self._urunler.values(), key=olcutler[olcut], reverse=ters)
