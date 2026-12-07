@@ -1,3 +1,4 @@
+import os
 from app.modules.module_1.base import StokUrunuBase
 from app.modules.module_1.exceptions import (
     AyniKayitHatasi,
@@ -144,6 +145,33 @@ def test_raporlama():
 
     json_cikti = rapor.json_raporu_olustur()
     kontrol_et("JSON raporu üretildi", "RAP-01" in json_cikti)
+    
+# Repository JSON kayıt/yükleme ve gelişmiş filtreleme testlerini çalıştırır
+def test_repository_gelismis():
+    print("\n--- 5. REPOSITORY JSON VE GELİŞMİŞ FİLTRELEME TESTLERİ ---")
+    repo = DepoRepository()
+    repo.ekle(StandartUrun("G01", "GLS-01", "Karton Koli", 30, "A-01", 1.0, 2.0))
+    repo.ekle(SogukZincirUrun("G02", "GLS-02", "Donuk Balık", 8, "C-01", 2.5, -18.0))
+    repo.ekle(AgirYukUrunu("G03", "GLS-03", "Jeneratör", 2, "Z-01", 40.0, True))
+
+    kontrol_et("Ada göre arama çalışıyor", len(repo.ada_gore_ara("koli")) == 1)
+    kontrol_et("Miktar aralığı filtresi doğru", len(repo.miktar_araligina_gore_filtrele(5, 30)) == 2)
+    kontrol_et("Ağırlık aralığı filtresi doğru", len(repo.agirlik_araligina_gore_filtrele(50.0)) == 1)
+    kontrol_et("Çoklu filtreleme doğru", len(repo.coklu_filtrele(urun_sinifi=SogukZincirUrun, raf_konumu="C-01", arama_metni="balık")) == 1)
+    kontrol_et("Ağırlığa göre azalan sıralama doğru", repo.sirala("agirlik", ters=True)[0].sku == "GLS-03")
+
+    gecici_dosya = "test_depo_kayit.json"
+    kaydedilen = repo.json_kaydet(gecici_dosya)
+    kontrol_et("JSON dosyasına 3 ürün kaydedildi", kaydedilen == 3)
+
+    yeni_repo = DepoRepository()
+    yuklenen = yeni_repo.json_yukle(gecici_dosya)
+    kontrol_et("JSON dosyasından 3 ürün yüklendi", yuklenen == 3)
+    kontrol_et("Yüklenen alt sınıf korundu", isinstance(yeni_repo.id_ile_bul("G02"), SogukZincirUrun))
+    kontrol_et("Yüklenen özel alan korundu", yeni_repo.id_ile_bul("G02").hedef_sicaklik == -18.0)
+
+    if os.path.exists(gecici_dosya):
+        os.remove(gecici_dosya)
 
 
 # Tüm test gruplarını sırayla çalıştırır ve özeti yazdırır
@@ -153,6 +181,7 @@ def tum_testleri_calistir():
     test_repository()
     test_servis()
     test_raporlama()
+    test_repository_gelismis()
     toplam = TEST_SONUCLARI["basarili"] + TEST_SONUCLARI["basarisiz"]
     print(f"\n=== TEST ÖZETİ: {TEST_SONUCLARI['basarili']}/{toplam} BAŞARILI ===")
 
