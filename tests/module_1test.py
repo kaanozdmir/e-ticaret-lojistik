@@ -172,9 +172,37 @@ def test_repository_gelismis():
 
     if os.path.exists(gecici_dosya):
         os.remove(gecici_dosya)
+# Servis toplu işlem rezervasyon transfer testlerini çalıştırır
+def test_servis_gelismis():
+    print("\n--- 6. SERVİS TOPLU İŞLEM VE REZERVASYON TESTLERİ ---")
+    servis = DepoServisi.kapasite_ile_olustur("Ana Depo", 500)
+    hedef = DepoServisi.kapasite_ile_olustur("Şube Depo", 500)
 
+    urunler = [
+        StandartUrun("T01", "TOP-01", "Bant", 40, "A-01", 0.5, 1.5),
+        StandartUrun("T02", "TOP-02", "Kutu", 25, "A-02", 1.0, 2.0),
+    ]
+    ozet = servis.toplu_urun_ekle(urunler)
+    kontrol_et("Toplu ürün ekleme 2 ürün ekledi", ozet["eklenen_sayisi"] == 2)
 
-# Tüm test gruplarını sırayla çalıştırır ve özeti yazdırır
+    guncelleme = servis.toplu_stok_guncelle([("TOP-01", 10), ("TOP-02", -5)])
+    kontrol_et("Toplu stok güncelleme başarılı", guncelleme["basarili_sayisi"] == 2)
+
+    servis.stok_rezerve_et("SIP-100", "TOP-01", 15)
+    kontrol_et("Aktif rezervasyon kaydedildi", "SIP-100" in servis.aktif_rezervasyonlari_getir())
+
+    servis.rezervasyon_iptal_et("SIP-100")
+    kontrol_et("Rezervasyon iptali sonrası liste boş", len(servis.aktif_rezervasyonlari_getir()) == 0)
+
+    servis.stok_rezerve_et("SIP-101", "TOP-01", 10)
+    tamamlanan = servis.rezervasyon_tamamla("SIP-101")
+    kontrol_et("Rezervasyon tamamlandı durumu doğru", tamamlanan["durum"] == "tamamlandi")
+
+    hedef.urun_ekle(StandartUrun("H01", "TOP-01", "Bant", 5, "B-01", 0.5, 1.5))
+    transfer = servis.baska_depoya_transfer(hedef, "TOP-01", 10)
+    kontrol_et("Depolar arası transfer başarılı", transfer["miktar"] == 10)    
+
+# Tüm test gruplarını sırayla çalıştırır özeti yazdırır
 def tum_testleri_calistir():
     print("=== MODÜL 1 SENARYO TESTLERİ BAŞLIYOR ===")
     test_urun_siniflari()
@@ -182,6 +210,7 @@ def tum_testleri_calistir():
     test_servis()
     test_raporlama()
     test_repository_gelismis()
+    test_servis_gelismis()
     toplam = TEST_SONUCLARI["basarili"] + TEST_SONUCLARI["basarisiz"]
     print(f"\n=== TEST ÖZETİ: {TEST_SONUCLARI['basarili']}/{toplam} BAŞARILI ===")
 
