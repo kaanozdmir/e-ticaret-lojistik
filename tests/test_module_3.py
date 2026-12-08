@@ -1,7 +1,9 @@
 import sys
+import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -11,14 +13,19 @@ from app.modules.module_3 import (
     CourierShipment,
     DeliveryConstraintError,
     DroneShipment,
+    DuplicateShipmentError,
     InvalidDateError,
     InvalidStatusTransitionError,
     InvalidTrackingNumberError,
     InvalidWeightError,
     LockerShipment,
+    OrderNotPackedError,
     ShipmentBase,
+    ShipmentNotFoundError,
+    ShipmentRepository,
     ShipmentService,
     ShipmentValidationError,
+    TrackingEvent,
 )
 
 
@@ -207,6 +214,207 @@ class TestShipmentStatusTransitions(unittest.TestCase):
     def test_unknown_status_raises_validation_error(self) -> None:
         with self.assertRaises(ShipmentValidationError):
             self.service.update_shipment_status(self.shipment.shipment_id, "lost", "Depo")
+
+
+# ShipmentRepository CRUD, filtreleme, takip geçmişi ve JSON kalıcılığını test eder
+class TestShipmentRepository(unittest.TestCase):
+    # Her test öncesinde boş bir depo ve örnek gönderiler hazırlar
+    def setUp(self) -> None:
+        self.repo = ShipmentRepository()
+        self.courier = CourierShipment("SHP-1", "ORD-1", "TRK-100001", "Yurtiçi Kargo", 4.0, "2026-12-10", "Ali Kaya")
+        self.locker = LockerShipment("SHP-2", "ORD-1", "TRK-100002", "Aras Kargo", 3.0, "2026-12-05", "LCK-01", "4829")
+        self.drone = DroneShipment("SHP-3", "ORD-2", "TRK-100003", "SkyDrop", 2.0, "2026-12-12", 9.0, "Teras")
+
+    # Kayıt ekleme, kimlikle bulma, takip/sipariş arama ve silme işlemlerini doğrular
+    def test_add_find_and_delete_shipments(self) -> None:
+        self.repo.add(self.courier)
+        self.repo.add(self.locker)
+        self.assertEqual(self.repo.count(), 2)
+        self.assertEqual(self.repo.get_by_id("SHP-1"), self.courier)
+        self.assertEqual(self.repo.find_by_tracking_no("trk-100002"), self.locker)
+        self.assertEqual(len(self.repo.find_by_order_id("ORD-1")), 2)
+        removed = self.repo.delete("SHP-1")
+        self.assertEqual(removed.shipment_id, "SHP-1")
+        self.assertIsNone(self.repo.find_by_id("SHP-1"))
+        with self.assertRaises(ShipmentNotFoundError):
+            self.repo.get_by_id("SHP-1")
+        with self.assertRaises(ShipmentNotFoundError):
+            self.repo.delete("SHP-1")
+
+    # Mükerrer kargo kimliği veya takip numarası eklenmesinin engellendiğini doğrular
+    def test_duplicate_id_and_tracking_no_rejected(self) -> None:
+        self.repo.add(self.courier)
+        same_id = CourierShipment("SHP-1", "ORD-9", "TRK-999999", "Aras", 2.0, "2026-12-10", "Veli")
+        same_tracking = CourierShipment("SHP-9", "ORD-9", "TRK-100001", "Aras", 2.0, "2026-12-10", "Veli")
+        with self.assertRaises(DuplicateShipmentError):
+            self.repo.add(same_id)
+        with self.assertRaises(DuplicateShipmentError):
+            self.repo.add(same_tracking)
+
+    # Kayıt güncelleme ve olmayan kayıt güncellemesinde hata fırlatılmasını doğrular
+    def test_update_shipment_and_missing_record_error(self) -> None:
+        self.repo.add(self.courier)
+        self.courier.carrier = "MNG Kargo"
+        self.repo.update(self.courier)
+        self.assertEqual(self.repo.get_by_id("SHP-1").carrier, "MNG Kargo")
+        with self.assertRaises(ShipmentNotFoundError):
+            self.repo.update(self.drone)
+
+    # Durum, taşıyıcı, tür ve gecikme filtrelerinin doğru çalıştığını doğrular
+    def test_filter_by_status_carrier_type_and_delay(self) -> None:
+        self.courier.update_status("in_transit")
+        self.repo.add(self.courier)
+        self.repo.add(self.locker)
+        self.repo.add(self.drone)
+        self.assertEqual([s.shipment_id for s in self.repo.filter_by_status("in_transit")], ["SHP-1"])
+        self.assertEqual([s.shipment_id for s in self.repo.filter_by_carrier("aras kargo")], ["SHP-2"])
+        self.assertEqual([s.shipment_id for s in self.repo.filter_by_type(DroneShipment)], ["SHP-3"])
+        self.assertEqual([s.shipment_id for s in self.repo.filter_delayed("2026-12-08")], ["SHP-2"])
+        with self.assertRaises(ShipmentValidationError):
+            self.repo.filter_by_status("unknown")
+        with self.assertRaises(ShipmentValidationError):
+            self.repo.filter_by_carrier("   ")
+
+    # Takip geçmişi kaydı ve geçersiz kayıt doğrulamalarını test eder
+    def test_tracking_history_storage_and_validation(self) -> None:
+        self.repo.add(self.courier)
+        event = TrackingEvent("SHP-1", "preparing", "Çorum Depo", "Kargo kabul edildi")
+        self.repo.add_tracking_event(event)
+        history = self.repo.get_tracking_history("SHP-1")
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0].location, "Çorum Depo")
+        with self.assertRaises(ShipmentNotFoundError):
+            self.repo.add_tracking_event(TrackingEvent("SHP-404", "preparing", "Depo"))
+        with self.assertRaises(ShipmentNotFoundError):
+            self.repo.get_tracking_history("SHP-404")
+
+    # JSON kaydetme ve geri yüklemenin alt sınıfları ve takip geçmişini koruduğunu doğrular
+    def test_json_save_and_reload_preserves_subclasses_and_history(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            json_path = Path(temp_dir) / "shipments.json"
+            repo = ShipmentRepository(json_path)
+            repo.add(self.courier)
+            repo.add(self.locker)
+            repo.add(self.drone)
+            repo.add_tracking_event(TrackingEvent("SHP-1", "preparing", "Ana Depo", "Hazırlandı"))
+
+            reloaded = ShipmentRepository(json_path)
+            self.assertEqual(reloaded.count(), 3)
+            reloaded_courier = reloaded.get_by_id("SHP-1")
+            reloaded_locker = reloaded.get_by_id("SHP-2")
+            reloaded_drone = reloaded.get_by_id("SHP-3")
+            self.assertIsInstance(reloaded_courier, CourierShipment)
+            self.assertIsInstance(reloaded_locker, LockerShipment)
+            self.assertIsInstance(reloaded_drone, DroneShipment)
+            self.assertEqual(reloaded_courier.courier_name, "Ali Kaya")
+            self.assertEqual(reloaded_locker.pickup_pin, "4829")
+            self.assertEqual(reloaded_drone.landing_zone, "Teras")
+            self.assertEqual(len(reloaded.get_tracking_history("SHP-1")), 1)
+
+    # Eksik veya bozuk JSON dosyalarında kontrollü hata fırlatıldığını doğrular
+    def test_corrupted_or_missing_json_raises_validation_error(self) -> None:
+        with self.assertRaises(ShipmentValidationError):
+            self.repo.save_to_json()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            missing_path = Path(temp_dir) / "olmayan.json"
+            with self.assertRaises(ShipmentValidationError):
+                self.repo.load_from_json(missing_path)
+            bad_path = Path(temp_dir) / "bozuk.json"
+            bad_path.write_text("{bozuk-json", encoding="utf-8")
+            with self.assertRaises(ShipmentValidationError):
+                self.repo.load_from_json(bad_path)
+
+
+# Servis entegrasyon kurallarını, gecikme özetlerini ve performans raporlarını test eder
+class TestShipmentServiceReportsAndIntegration(unittest.TestCase):
+    # Her test öncesinde temiz bir ShipmentService örneği hazırlar
+    def setUp(self) -> None:
+        self.service = ShipmentService()
+
+    # Yalnızca packed durumundaki sipariş nesnesi ve sözlüğü ile kargo oluşturulduğunu doğrular
+    def test_create_shipment_for_packed_order_dict_and_object(self) -> None:
+        dict_order = {"order_id": "ORD-70", "status": "packed"}
+        obj_order = SimpleNamespace(order_id="ORD-71", status="packed")
+        s1 = self.service.create_shipment_for_order(
+            dict_order, "courier", "Yurtiçi Kargo", 3.0, "2026-12-15", courier_name="Can Yılmaz"
+        )
+        s2 = self.service.create_shipment_for_order(
+            obj_order, "locker", "Aras Kargo", 2.0, "2026-12-15", locker_id="LCK-9", pickup_pin="9900"
+        )
+        self.assertEqual(s1.order_id, "ORD-70")
+        self.assertEqual(s2.order_id, "ORD-71")
+
+    # Paketlenmemiş siparişler için OrderNotPackedError fırlatıldığını doğrular
+    def test_unpacked_order_raises_order_not_packed_error(self) -> None:
+        for bad_status in ("created", "approved", "cancelled"):
+            order = SimpleNamespace(order_id="ORD-88", status=bad_status)
+            with self.assertRaises(OrderNotPackedError):
+                self.service.create_shipment_for_order(
+                    order, "courier", "Yurtiçi Kargo", 2.0, "2026-12-15", courier_name="Ali"
+                )
+
+    # Takip numarası üretiminin benzersiz ve geçerli formatta olduğunu doğrular
+    def test_generate_tracking_no_format_and_uniqueness(self) -> None:
+        t1 = self.service.generate_tracking_no("Yurtiçi Kargo")
+        t2 = self.service.generate_tracking_no("Yurtiçi Kargo")
+        self.assertTrue(t1.startswith("TRK-YUR-"))
+        self.assertEqual(ShipmentBase.validate_tracking_no(t1), t1)
+        self.assertNotEqual(t1, t2)
+
+    # Taşıyıcı değiştirme ve iptal işlemlerinin yalnızca hazırlık aşamasında izinli olduğunu doğrular
+    def test_reassign_carrier_and_cancel_only_when_preparing(self) -> None:
+        s1 = self.service.create_courier_shipment("ORD-1", "Aras", 3.0, "2026-12-15", courier_name="Ali")
+        self.service.reassign_carrier(s1.shipment_id, "MNG Kargo", "Çorum Depo")
+        self.assertEqual(s1.carrier, "MNG Kargo")
+        self.service.dispatch_shipment(s1.shipment_id, "Çorum Hub")
+        with self.assertRaises(InvalidStatusTransitionError):
+            self.service.reassign_carrier(s1.shipment_id, "Yurtiçi", "Ankara")
+        with self.assertRaises(InvalidStatusTransitionError):
+            self.service.cancel_preparing_shipment(s1.shipment_id)
+        s2 = self.service.create_courier_shipment("ORD-2", "Aras", 2.0, "2026-12-15", courier_name="Veli")
+        cancelled = self.service.cancel_preparing_shipment(s2.shipment_id)
+        self.assertEqual(cancelled.shipment_id, s2.shipment_id)
+        self.assertIsNone(self.service.repository.find_by_id(s2.shipment_id))
+
+    # Geciken kargolar, taşıyıcı performans raporu ve tür dağılımı hesaplarını doğrular
+    def test_delayed_summary_and_carrier_performance_report(self) -> None:
+        s1 = self.service.create_courier_shipment("ORD-1", "Yurtiçi Kargo", 4.0, "2026-12-08", "Ali", True)
+        s2 = self.service.create_courier_shipment("ORD-2", "Yurtiçi Kargo", 6.0, "2026-12-05", "Veli", False)
+        s3 = self.service.create_locker_shipment("ORD-3", "Aras Kargo", 5.0, "2026-12-06", "LCK-2", "1234", "medium")
+        self.service.create_drone_shipment("ORD-4", "SkyDrop", 2.0, "2026-12-09", 10.0, "Teras")
+
+        self.service.dispatch_shipment(s1.shipment_id, "Hub")
+        self.service.mark_delivered(s1.shipment_id, "Ankara", delivered_date="2026-12-07")
+        self.service.dispatch_shipment(s2.shipment_id, "Hub")
+        self.service.mark_delivered(s2.shipment_id, "İzmir", delivered_date="2026-12-08")
+        self.service.dispatch_shipment(s3.shipment_id, "Hub")
+
+        delayed_all = self.service.list_delayed_shipments("2026-12-08")
+        self.assertEqual([s.shipment_id for s in delayed_all], [s2.shipment_id, s3.shipment_id])
+        delayed_active = self.service.list_delayed_shipments("2026-12-08", include_delivered=False)
+        self.assertEqual([s.shipment_id for s in delayed_active], [s3.shipment_id])
+
+        carrier_report = self.service.generate_carrier_performance_report("2026-12-08")
+        yurtici = carrier_report["Yurtiçi Kargo"]
+        self.assertEqual(yurtici["total_shipments"], 2)
+        self.assertEqual(yurtici["delivered_count"], 2)
+        self.assertEqual(yurtici["on_time_delivered_count"], 1)
+        self.assertEqual(yurtici["delayed_count"], 1)
+        self.assertEqual(yurtici["delivery_success_rate"], 100.0)
+        self.assertEqual(yurtici["on_time_rate"], 50.0)
+        self.assertEqual(yurtici["total_shipping_cost"], 165.0)
+
+        type_report = self.service.generate_type_breakdown_report()
+        self.assertEqual(type_report["CourierShipment"]["count"], 2)
+        self.assertEqual(type_report["LockerShipment"]["total_shipping_cost"], 50.0)
+        self.assertEqual(type_report["DroneShipment"]["total_shipping_cost"], 129.0)
+
+    # Bilinmeyen takip numarası veya desteklenmeyen kargo türünde hata fırlatıldığını doğrular
+    def test_missing_tracking_and_invalid_type_errors(self) -> None:
+        with self.assertRaises(ShipmentNotFoundError):
+            self.service.track_shipment("TRK-YOK-999999")
+        with self.assertRaises(ShipmentValidationError):
+            self.service.create_shipment("submarine", "ORD-9", "Aras", 2.0, "2026-12-15")
 
 
 if __name__ == "__main__":
