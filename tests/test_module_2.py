@@ -218,5 +218,116 @@ class TestModule2OrderManagement(unittest.TestCase):
         self.assertIn("Ekspres Teslimat", lines[1])
         self.assertIn("Kurumsal Sevkiyat", lines[2])
 
+    # Depo servisi bağlıyken onayda stok düşümünü ve iptalde stok iadesini doğrular
+    def test_warehouse_integration_stock_reserve_and_restore(self) -> None:
+        warehouse = FakeWarehouseService({"SKU-001": 5, "SKU-002": 1})
+        self.service.attach_warehouse_service(warehouse)
+        order = self.service.create_order("standard", "Furkan", [self.sample_item], "2026-12-06")
+        self.service.approve_order(order.order_id)
+        self.assertEqual(warehouse.find_by_sku("SKU-001").quantity, 3)
+        self.service.cancel_order(order.order_id)
+        self.assertEqual(warehouse.find_by_sku("SKU-001").quantity, 5)
+        too_many = self.service.create_order(
+            "express", "Furkan", [OrderItem("SKU-002", "Oyuncu Faresi", 4, 800.0)], "2026-12-06"
+        )
+        with self.assertRaises(InsufficientStockError):
+            self.service.approve_order(too_many.order_id)
+        self.assertEqual(too_many.status, OrderStatus.CREATED)
+
+    # Repository ekleme, güncelleme, silme, ID bulma ve filtreleme işlemlerini doğrular
+    def test_repository_crud_and_filters(self) -> None:
+        o1 = self.service.create_order("standard", "Ahmet Yılmaz", [self.sample_item], "2026-12-01")
+        o2 = self.service.create_order("express", "Ahmet Yılmaz", [self.second_item], "2026-12-02")
+        o3 = self.service.create_order("corporate", "Zeynep Demir", [self.sample_item], "2026-12-03")
+        self.service.approve_order(o1.order_id)
+        self.service.pack_order(o1.order_id)
+        self.assertEqual(self.repo.count, 3)
+        self.assertEqual(self.repo.find_by_id(o1.order_id), o1)
+        self.assertIsNone(self.repo.find_by_id("YOK-9999"))
+        self.assertEqual(len(self.repo.filter_by_customer("ahmet")), 2)
+        self.assertEqual(len(self.repo.filter_by_status(OrderStatus.PACKED)), 1)
+        self.assertEqual(len(self.repo.filter_by_date_range("2026-12-01", "2026-12-02")), 2)
+        self.assertEqual(len(self.repo.filter_by_type("corporate")), 1)
+        self.assertEqual(len(self.repo.filter_by_sku("SKU-002")), 1)
+        self.assertEqual(len(self.repo.filter_by_amount_range(1000.0, 2000.0)), 3)
+        deleted = self.repo.delete(o3.order_id)
+        self.assertEqual(deleted.order_id, o3.order_id)
+        self.assertEqual(self.repo.count, 2)
+        with self.assertRaises(OrderNotFoundError):
+            self.repo.delete("YOK-9999")
+        with self.assertRaises(OrderValidationError):
+            self.repo.add(o1)
+
+    # Repository JSON kaydetme, yükleme ve bozuk dosya hata yönetimini doğrular
+    def test_repository_json_persistence_and_errors(self) -> None:
+        self.service.create_order("standard", "Ahmet", [self.sample_item], "2026-12-08", address=self.sample_address)
+        self.service.create_order("express", "Buse", [self.second_item], "2026-12-08")
+        self.service.create_order("corporate", "Cem", [self.sample_item], "2026-12-08", company_name="Test A.Ş.")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            json_path = str(Path(tmp_dir) / "orders.json")
+            self.assertTrue(OrderRepository.is_json_path(json_path))
+            self.repo.save_to_json(json_path)
+            new_repo = OrderRepository()
+            loaded, skipped = new_repo.load_from_json(OrderService.deserialize_order, json_path)
+            self.assertEqual(loaded, 3)
+            self.assertEqual(len(skipped), 0)
+            self.assertEqual(new_repo.count, 3)
+            loaded_again, skipped_again = new_repo.load_from_json(OrderService.deserialize_order, json_path)
+            self.assertEqual(loaded_again, 0)
+            self.assertEqual(len(skipped_again), 3)
+            bad_file = Path(tmp_dir) / "broken.json"
+            bad_file.write_text("{bozuk_json", encoding="utf-8")
+            with self.assertRaises(OrderStorageError):
+                new_repo.load_from_json(OrderService.deserialize_order, str(bad_file))
+
+    # Günlük rapor ve müşteri harcama hesaplarının iptal kayıtlarını doğru ayırdığını doğrular
+    def test_daily_report_and_customer_spending(self) -> None:
+        o1 = self.service.create_order("standard", "Kaan", [self.sample_item], "2026-12-09")
+        o2 = self.service.create_order("express", "Kaan", [self.second_item], "2026-12-09")
+        self.service.cancel_order(o2.order_id)
+        report = self.service.generate_daily_report("2026-12-09")
+        self.assertEqual(report["total_orders"], 2)
+        self.assertEqual(report["active_orders"], 1)
+        self.assertEqual(report["cancelled_orders"], 1)
+        self.assertEqual(report["total_revenue"], o1.calculate_final_amount())
+        self.assertEqual(self.service.get_customer_total_spending("Kaan"), o1.calculate_final_amount())
+        formatted = OrderService.format_daily_report(report)
+        self.assertIn("GÜNLÜK SİPARİŞ RAPORU", formatted)
+
+    # Sınıf metotları ve statik metotların beklenen biçimde çalıştığını doğrular
+    def test_classmethods_and_staticmethods(self) -> None:
+        self.service.create_order("standard", "Test Kullanıcı", [self.sample_item], "2026-12-09")
+        self.assertEqual(OrderBase.get_created_count(), 1)
+        self.assertTrue(OrderBase.is_valid_order_id("ORD-2026-0001"))
+        self.assertFalse(OrderBase.is_valid_order_id("ab"))
+        self.assertEqual(OrderBase.format_currency(1250.5), "1,250.50 TL")
+        self.assertIn("urgent", ExpressOrder.supported_priorities())
+        self.assertTrue(CorporateOrder.is_valid_tax_number("1234567890"))
+        self.assertFalse(CorporateOrder.is_valid_tax_number("12345abcde"))
+        copied_repo = OrderRepository.from_orders(self.repo.list_all())
+        self.assertEqual(copied_repo.count, 1)
+
+    # En çok harcama yapan müşteri sıralamasını ve türe göre ciro özetini doğrular
+    def test_top_customers_and_revenue_by_type(self) -> None:
+        o1 = self.service.create_order("standard", "Kaan", [self.sample_item], "2026-12-09")
+        o2 = self.service.create_order("express", "Furkan", [self.second_item], "2026-12-09")
+        o3 = self.service.create_order("corporate", "Kaan", [self.sample_item], "2026-12-09")
+        self.service.add_item_to_order(o1.order_id, self.second_item)
+        self.service.remove_item_from_order(o1.order_id, "SKU-002")
+        top = self.service.get_top_customers(limit=2)
+        self.assertEqual(len(top), 2)
+        self.assertEqual(top[0]["customer_name"], "Kaan")
+        self.assertEqual(top[0]["order_count"], 2)
+        self.assertEqual(top[1]["customer_name"], "Furkan")
+        revenue_map = self.service.get_revenue_by_order_type()
+        self.assertEqual(revenue_map["standard"]["count"], 1)
+        self.assertEqual(revenue_map["express"]["count"], 1)
+        self.assertEqual(revenue_map["corporate"]["count"], 1)
+        self.assertEqual(revenue_map["standard"]["revenue"], o1.calculate_final_amount())
+        self.assertEqual(revenue_map["express"]["revenue"], o2.calculate_final_amount())
+        self.assertEqual(revenue_map["corporate"]["revenue"], o3.calculate_final_amount())
+        with self.assertRaises(OrderValidationError):
+            self.service.get_top_customers(limit=0)
+
 if __name__ == "__main__":
     unittest.main()
