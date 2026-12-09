@@ -115,3 +115,68 @@ class DepoRaporlayici:
         with open(dosya_yolu, "w", encoding="utf-8") as dosya:
             dosya.write(icerik)
         return dosya_yolu
+    
+    # Depodaki tüm ürünleri CSV formatında metin olarak üretir
+    def csv_raporu_olustur(self):
+        satirlar = ["urun_id,sku,ad,tur,miktar,raf_konumu"]
+        urunler = list(self._servis._repository._urunler.values())
+        for urun in urunler:
+            tur = type(urun).__name__
+            ad_temiz = str(urun.ad).replace(",", " ")
+            satirlar.append(f"{urun.urun_id},{urun.sku},{ad_temiz},{tur},{urun.miktar},{urun.raf_konumu}")
+        return "\n".join(satirlar)
+
+    # Üretilen CSV raporunu belirtilen dosya yoluna kaydeder
+    def csv_dosyasina_kaydet(self, dosya_yolu):
+        icerik = self.csv_raporu_olustur()
+        with open(dosya_yolu, "w", encoding="utf-8") as dosya:
+            dosya.write(icerik)
+        return len(self._servis._repository._urunler)
+
+    # Depo özetini ve ürün listesini Markdown tablosu olarak üretir
+    def markdown_raporu_olustur(self):
+        doluluk = self._servis.doluluk_raporu_uret()
+        satirlar = [
+            f"# {doluluk['depo_adi']} Raporu",
+            f"- Toplam Çeşit: {doluluk['toplam_cesit']}",
+            f"- Toplam Adet: {doluluk['toplam_adet']} / {doluluk['maksimum_kapasite']}",
+            f"- Doluluk Oranı: %{doluluk['doluluk_orani']}",
+            "",
+            "| SKU | Ürün Adı | Tür | Miktar | Raf |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for urun in self._servis._repository._urunler.values():
+            satirlar.append(f"| {urun.sku} | {urun.ad} | {type(urun).__name__} | {urun.miktar} | {urun.raf_konumu} |")
+        return "\n".join(satirlar)
+
+    # Rafları içerdikleri ürün adedine göre büyükten küçüğe analiz eder
+    def raf_yogunluk_analizi(self):
+        raf_ozeti = self._servis._repository.raf_bazli_ozet()
+        toplam = sum(raf_ozeti.values())
+        analiz = []
+        for raf, adet in sorted(raf_ozeti.items(), key=lambda x: x[1], reverse=True):
+            oran = round((adet / toplam) * 100, 2) if toplam > 0 else 0.0
+            analiz.append({"raf": raf, "adet": adet, "oran": oran})
+        return analiz
+
+    # Kritik seviyedeki ürünlerin özet listesini döndürür
+    def kritik_stok_raporu(self):
+        kritikler = self._servis.kritik_urunleri_listele()
+        return [
+            {"sku": u.sku, "ad": u.ad, "miktar": u.miktar, "raf": u.raf_konumu}
+            for u in kritikler
+        ]
+
+    # Doluluk ve kritik stok oranına göre 0-100 arası depo sağlık skoru hesaplar
+    def genel_saglik_skoru(self):
+        doluluk = self._servis.doluluk_raporu_uret()
+        skor = 100.0
+        if doluluk["doluluk_orani"] > 90:
+            skor -= 20.0
+        elif doluluk["doluluk_orani"] > 75:
+            skor -= 10.0
+        toplam_cesit = doluluk["toplam_cesit"]
+        if toplam_cesit > 0:
+            kritik_orani = doluluk["kritik_urun_sayisi"] / toplam_cesit
+            skor -= round(kritik_orani * 40.0, 2)
+        return max(0.0, round(skor, 2))

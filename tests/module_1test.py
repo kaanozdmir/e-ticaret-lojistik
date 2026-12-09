@@ -200,7 +200,36 @@ def test_servis_gelismis():
 
     hedef.urun_ekle(StandartUrun("H01", "TOP-01", "Bant", 5, "B-01", 0.5, 1.5))
     transfer = servis.baska_depoya_transfer(hedef, "TOP-01", 10)
-    kontrol_et("Depolar arası transfer başarılı", transfer["miktar"] == 10)    
+    kontrol_et("Depolar arası transfer başarılı", transfer["miktar"] == 10) 
+
+# Raporlayıcı CSV, Markdown, raf yoğunluğu ve sağlık skoru testlerini çalıştırır
+def test_raporlama_gelismis():
+    print("\n--- 7. GELİŞMİŞ RAPORLAMA TESTLERİ ---")
+    servis = DepoServisi.kapasite_ile_olustur("Analiz Deposu", 200)
+    servis.urun_ekle(StandartUrun("R01", "RPR-01", "Koli", 60, "A-01", 1.0, 2.0))
+    servis.urun_ekle(StandartUrun("R02", "RPR-02", "Etiket", 20, "B-01", 0.2, 1.0))
+
+    rapor = DepoRaporlayici(servis)
+    csv_metin = rapor.csv_raporu_olustur()
+    kontrol_et("CSV raporu başlık ve SKU içeriyor", "urun_id,sku" in csv_metin and "RPR-01" in csv_metin)
+
+    gecici_csv = "test_depo_rapor.csv"
+    kayit_sayisi = rapor.csv_dosyasina_kaydet(gecici_csv)
+    kontrol_et("CSV dosyasına 2 ürün kaydedildi", kayit_sayisi == 2 and os.path.exists(gecici_csv))
+    if os.path.exists(gecici_csv):
+        os.remove(gecici_csv)
+
+    md_metin = rapor.markdown_raporu_olustur()
+    kontrol_et("Markdown raporu tablo içeriyor", "| SKU | Ürün Adı |" in md_metin and "RPR-02" in md_metin)
+
+    yogunluk = rapor.raf_yogunluk_analizi()
+    kontrol_et("Raf yoğunluğu doğru sıralandı", yogunluk[0]["raf"] == "A-01" and yogunluk[0]["oran"] == 75.0)
+
+    kritik_liste = rapor.kritik_stok_raporu()
+    kontrol_et("Kritik stok raporu liste döndü", isinstance(kritik_liste, list))
+
+    skor = rapor.genel_saglik_skoru()
+    kontrol_et("Genel sağlık skoru 0-100 aralığında", 0.0 <= skor <= 100.0)   
 
 # Tüm test gruplarını sırayla çalıştırır özeti yazdırır
 def tum_testleri_calistir():
@@ -211,6 +240,7 @@ def tum_testleri_calistir():
     test_raporlama()
     test_repository_gelismis()
     test_servis_gelismis()
+    test_raporlama_gelismis()
     toplam = TEST_SONUCLARI["basarili"] + TEST_SONUCLARI["basarisiz"]
     print(f"\n=== TEST ÖZETİ: {TEST_SONUCLARI['basarili']}/{toplam} BAŞARILI ===")
 
