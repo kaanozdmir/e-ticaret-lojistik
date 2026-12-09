@@ -148,3 +148,100 @@ class DepoServisi:
     # Kaydedilen tüm depo işlem geçmişini döndürür
     def islem_gecmisini_getir(self):
         return list(self._islem_gecmisi)
+    
+    # Rezervasyon sözlüğünü ilk kullanımda güvenli şekilde başlatır
+    def _rezervasyon_alani(self):
+        if not hasattr(self, "_rezervasyonlar"):
+            self._rezervasyonlar = {}
+        return self._rezervasyonlar
+
+    # Verilen SKU koduna karşılık gelen ürün ID'sini bulur
+    def _sku_ile_id_bul(self, sku):
+        return self._repository.sku_ile_bul(sku).urun_id
+
+    # Birden fazla ürünü tek seferde depoya ekler ve sonuç özeti döner
+    def toplu_urun_ekle(self, urun_listesi):
+        if not urun_listesi:
+            raise GecersizVeriHatasi("urun_listesi", "Eklenecek ürün listesi boş olamaz.")
+        eklenenler = []
+        hatalar = []
+        for urun in urun_listesi:
+            try:
+                self.urun_ekle(urun)
+                eklenenler.append(urun.sku)
+            except Exception as hata:
+                hatalar.append({"sku": getattr(urun, "sku", "BILINMIYOR"), "hata": str(hata)})
+        return {"eklenen_sayisi": len(eklenenler), "eklenenler": eklenenler, "hatalar": hatalar}
+
+    # sku, miktar_degisimi listesindeki stok artış/azalışlarını toplu uygular
+    def toplu_stok_guncelle(self, degisimler):
+        if not degisimler:
+            raise GecersizVeriHatasi("degisimler", "Güncelleme listesi boş olamaz.")
+        basarili = []
+        hatalar = []
+        for sku, fark in degisimler:
+            try:
+                urun_id = self._sku_ile_id_bul(sku)
+                if fark > 0:
+                    self.stok_artir(urun_id, fark)
+                elif fark < 0:
+                    self.stok_azalt(urun_id, abs(fark))
+                else:
+                    raise GecersizVeriHatasi("fark", "Stok değişimi 0 olamaz.")
+                basarili.append({"sku": sku, "fark": fark})
+            except Exception as hata:
+                hatalar.append({"sku": sku, "hata": str(hata)})
+        return {"basarili_sayisi": len(basarili), "basarili": basarili, "hatalar": hatalar}
+
+    # Belirli bir sipariş için stok rezerve eder
+    def stok_rezerve_et(self, siparis_no, sku, miktar):
+        if not siparis_no or not str(siparis_no).strip():
+            raise GecersizVeriHatasi("siparis_no", "Sipariş numarası boş olamaz.")
+        if miktar <= 0:
+            raise GecersizVeriHatasi("miktar", "Rezervasyon miktarı pozitif olmalıdır.")
+        rezervasyonlar = self._rezervasyon_alani()
+        if siparis_no in rezervasyonlar:
+            raise GecersizVeriHatasi("siparis_no", f"Bu sipariş zaten rezerve edilmiş: {siparis_no}")
+        urun_id = self._sku_ile_id_bul(sku)
+        self.stok_azalt(urun_id, miktar)
+        rezervasyonlar[siparis_no] = {"sku": sku.strip().upper(), "miktar": miktar, "durum": "aktif"}
+        return rezervasyonlar[siparis_no]
+
+    # Aktif bir rezervasyonu iptal edip stoğu depoya geri ekler
+    def rezervasyon_iptal_et(self, siparis_no):
+        rezervasyonlar = self._rezervasyon_alani()
+        if siparis_no not in rezervasyonlar:
+            raise GecersizVeriHatasi("siparis_no", f"Rezervasyon bulunamadı: {siparis_no}")
+        kayit = rezervasyonlar.pop(siparis_no)
+        urun_id = self._sku_ile_id_bul(kayit["sku"])
+        self.stok_artir(urun_id, kayit["miktar"])
+        return kayit
+
+    # Rezerve edilen siparişin sevk edildiğini onaylar
+    def rezervasyon_tamamla(self, siparis_no):
+        rezervasyonlar = self._rezervasyon_alani()
+        if siparis_no not in rezervasyonlar:
+            raise GecersizVeriHatasi("siparis_no", f"Rezervasyon bulunamadı: {siparis_no}")
+        kayit = rezervasyonlar.pop(siparis_no)
+        kayit["durum"] = "tamamlandi"
+        return kayit
+
+    # Aktif rezervasyonların kopyasını döndürür
+    def aktif_rezervasyonlari_getir(self):
+        return dict(self._rezervasyon_alani())
+
+    # Bu depodan başka bir DepoServisi örneğine stok transferi yapar
+    def baska_depoya_transfer(self, hedef_servis, sku, miktar):
+        if not isinstance(hedef_servis, DepoServisi):
+            raise GecersizVeriHatasi("hedef_servis", "Hedef geçerli bir DepoServisi olmalıdır.")
+        if miktar <= 0:
+            raise GecersizVeriHatasi("miktar", "Transfer miktarı pozitif olmalıdır.")
+        kaynak_id = self._sku_ile_id_bul(sku)
+        hedef_id = hedef_servis._sku_ile_id_bul(sku)
+        self.stok_azalt(kaynak_id, miktar)
+        try:
+            hedef_servis.stok_artir(hedef_id, miktar)
+        except Exception:
+            self.stok_artir(kaynak_id, miktar)
+            raise
+        return {"sku": sku.strip().upper(), "miktar": miktar}    
