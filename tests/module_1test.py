@@ -82,10 +82,9 @@ def test_repository():
     repo = DepoRepository()
     u1 = StandartUrun("R01", "REP-01", "Defter", 50, "A-01")
     u2 = KirilabilirUrun("R02", "REP-02", "Bardak", 12, "B-02")
-    kontrol_et("Duruma göre filtreleme doğru", len(repo.duruma_gore_filtrele("stokta")) == 2)
-
     repo.ekle(u1)
     repo.ekle(u2)
+    kontrol_et("Duruma göre filtreleme doğru", len(repo.duruma_gore_filtrele("stokta")) == 2)
     kontrol_et("Toplam çeşit sayısı doğru", repo.toplam_cesit_sayisi() == 2)
     kontrol_et("Toplam stok adedi doğru", repo.toplam_stok_adedi() == 62)
     kontrol_et("ID ile bulma çalışıyor", repo.id_ile_bul("R01").sku == "REP-01")
