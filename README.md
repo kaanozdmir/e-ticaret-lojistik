@@ -8,7 +8,7 @@
 | Üye Ad Soyad | GitHub Kullanıcı Adı | Sorumlu Olduğu Modül | Klasör Yolu |
 | :--- | :--- | :--- | :--- |
 | [Modül 1 Üyesi Ad Soyad] | [@kaanozdmir veya diğer kullanıcı adı] | Modül 1 – Depo Yönetim Modülü (`warehouse`) | `app/modules/module_1` |
-| [Modül 2 Üyesi Ad Soyad] | [@diğer kullanıcı adı] | Modül 2 – Sipariş Yönetim Modülü (`order`) | `app/modules/module_2` |
+| Kaan BAYRAM | kaanbyrm0 | Modül 2 – Sipariş Yönetim Modülü (`order`) | `app/modules/module_2` |
 | Furkan Mert Şahin | YugitoNiii | Modül 3 – Kargo Yönetim Modülü (`shipment`) | `app/modules/module_3` |
 
 ---
@@ -66,7 +66,7 @@ python3 -m unittest -v tests.test_module_3
   - `app/modules/module_1/exceptions.py`: `AyniKayitHatasi`, `GecersizVeriHatasi`, `UrunBulunamadiHatasi`
   - `app/modules/module_1/demo.py`, `tests/test_module_1.py`; `main.py` içinde 1. adım (depoya ürün ekleme)
 
-- **[Modül 2 Üyesi Ad Soyad] – `module_2` (Sipariş Yönetim Modülü):**
+- **Kaan BAYRAM – `module_2` (Sipariş Yönetim Modülü):**
   - `app/modules/module_2/base.py`: `OrderBase` soyut temel sınıfı
   - `app/modules/module_2/models.py`: `OrderStatus`, `OrderItem`, `OrderAddress`
   - `app/modules/module_2/implementations.py`: `StandardOrder`, `ExpressOrder`, `CorporateOrder`, `OrderService`
