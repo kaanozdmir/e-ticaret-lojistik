@@ -60,11 +60,11 @@ class DepoRepository:
         if not isinstance(urun, StokUrunuBase):
             raise GecersizVeriHatasi("urun", "Geçersiz ürün nesnesi.")
         if urun.urun_id not in self._urunler:
-            raise AyniKayitHatasi("sku", urun.sku)
+            raise UrunBulunamadiHatasi(urun.urun_id)
         eski_urun = self._urunler[urun.urun_id]
         if eski_urun.sku != urun.sku:
             if urun.sku in self._sku_indeksi:
-                raise AyniKayitHatasi(f"SKU '{urun.sku}' zaten kullanımda.")
+                raise AyniKayitHatasi("sku", urun.sku)
             self._sku_indeksi.pop(eski_urun.sku, None)
             self._sku_indeksi[urun.sku] = urun.urun_id
         self._urunler[urun.urun_id] = urun

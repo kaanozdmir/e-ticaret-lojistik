@@ -8,7 +8,7 @@ class StokUrunuBase(ABC):
     KRITIK_STOK_SINIRI = 10
 
     # Ürün nesnesini temel alanlar ve ağırlık bilgisi
-    def __init__(self, urun_id, sku, ad, miktar, raf_konumu, birim_agirlik=1.0, durum="stokta"):
+    def __init__(self, urun_id, sku, ad, miktar, raf_konumu, birim_agirlik=1.0, durum=None):
         self.urun_id = urun_id
         self.sku = sku
         self.ad = ad
@@ -16,7 +16,8 @@ class StokUrunuBase(ABC):
         self.birim_agirlik = birim_agirlik
         self.miktar = miktar
         self.raf_konumu = raf_konumu
-        self.durum = durum
+        if durum is not None:
+            self.durum = durum
 
     # Ürün ID'sini döndürür
     @property

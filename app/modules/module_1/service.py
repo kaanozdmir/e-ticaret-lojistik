@@ -157,7 +157,7 @@ class DepoServisi:
 
     # Verilen SKU koduna karşılık gelen ürün ID'sini bulur
     def _sku_ile_id_bul(self, sku):
-        return self._repository.sku_ile_bul(sku).urun_id
+        return self.sku_ile_ara(sku).urun_id
 
     # Birden fazla ürünü tek seferde depoya ekler ve sonuç özeti döner
     def toplu_urun_ekle(self, urun_listesi):

@@ -82,6 +82,7 @@ def test_repository():
     repo = DepoRepository()
     u1 = StandartUrun("R01", "REP-01", "Defter", 50, "A-01")
     u2 = KirilabilirUrun("R02", "REP-02", "Bardak", 12, "B-02")
+    kontrol_et("Duruma göre filtreleme doğru", len(repo.duruma_gore_filtrele("stokta")) == 2)
 
     repo.ekle(u1)
     repo.ekle(u2)

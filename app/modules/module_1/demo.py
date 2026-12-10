@@ -1,3 +1,5 @@
+import os
+from app.modules.module_1.repository import DepoRepository
 from app.modules.module_1.exceptions import (
     AyniKayitHatasi,
     GecersizVeriHatasi,
@@ -82,6 +84,59 @@ def modul_1_demo_calistir():
     for islem in servis.islem_gecmisini_getir()[-4:]:
         print(f"[{islem['zaman']}] {islem['islem']}: {islem['aciklama']}")
 
+# Yeni eklenen toplu işlem, rezervasyon, transfer, JSON ve raporlama özelliklerini gösterir
+def gelismis_ozellikler_demosu():
+    print("\n" + "=" * 55)
+    print("GELİŞMİŞ DEPO ÖZELLİKLERİ DEMOSU")
+    print("=" * 55)
+
+    ana_depo = DepoServisi.kapasite_ile_olustur("Ana Lojistik Deposu", 500)
+    sube_depo = DepoServisi.kapasite_ile_olustur("Karadeniz Şube Deposu", 300)
+
+    # 1. Toplu ürün ekleme ve stok güncelleme
+    yeni_urunler = [
+        StandartUrun("D101", "KOLI-01", "Büyük Koli", 80, "A-01", 1.2, 3.0),
+        StandartUrun("D102", "BANT-01", "Koli Bandı", 50, "A-02", 0.3, 1.0),
+        StandartUrun("D103", "ETIKET-01", "Barkod Etiketi", 30, "B-01", 0.2, 0.8),
+    ]
+    ekleme_ozeti = ana_depo.toplu_urun_ekle(yeni_urunler)
+    print(f"\n[1] Toplu Ekleme: {ekleme_ozeti['eklenen_sayisi']} ürün eklendi -> {ekleme_ozeti['eklenenler']}")
+
+    guncelleme = ana_depo.toplu_stok_guncelle([("KOLI-01", 20), ("BANT-01", -10)])
+    print(f"[2] Toplu Stok Güncelleme: {guncelleme['basarili_sayisi']} işlem başarılı.")
+
+    # 2. Stok rezervasyonu ve tamamlama
+    ana_depo.stok_rezerve_et("SIP-2026-01", "KOLI-01", 25)
+    print(f"[3] Aktif Rezervasyonlar: {ana_depo.aktif_rezervasyonlari_getir()}")
+    tamamlanan = ana_depo.rezervasyon_tamamla("SIP-2026-01")
+    print(f"    Sipariş Sevk Edildi: {tamamlanan}")
+
+    # 3. Depolar arası transfer
+    sube_depo.urun_ekle(StandartUrun("S101", "KOLI-01", "Büyük Koli", 10, "C-01", 1.2, 3.0))
+    transfer = ana_depo.baska_depoya_transfer(sube_depo, "KOLI-01", 15)
+    print(f"[4] Depolar Arası Transfer: {transfer['sku']} ({transfer['miktar']} adet) -> Şube Depo")
+
+    # 4. JSON kayıt ve geri yükleme
+    gecici_json = "demo_depo_yedek.json"
+    kayit_sayisi = ana_depo._repository.json_kaydet(gecici_json)
+    yedek_repo = DepoRepository()
+    yuklenen_sayisi = yedek_repo.json_yukle(gecici_json)
+    print(f"[5] JSON Yedekleme: {kayit_sayisi} ürün kaydedildi, {yuklenen_sayisi} ürün geri yüklendi.")
+    if os.path.exists(gecici_json):
+        os.remove(gecici_json)
+
+    # 5. Gelişmiş raporlama (Raf yoğunluğu, Sağlık Skoru, CSV ve Markdown)
+    raporlayici = DepoRaporlayici(ana_depo)
+    print(f"[6] Depo Sağlık Skoru: {raporlayici.genel_saglik_skoru()} / 100")
+    print(f"[7] Raf Yoğunluk Analizi: {raporlayici.raf_yogunluk_analizi()}")
+
+    print("\n--- MARKDOWN RAPOR ÇIKTISI ---")
+    print(raporlayici.markdown_raporu_olustur())
+
+    print("\n--- CSV RAPOR ÇIKTISI ---")
+    print(raporlayici.csv_raporu_olustur())
 
 if __name__ == "__main__":
+    gelismis_ozellikler_demosu()
     modul_1_demo_calistir()
+    
