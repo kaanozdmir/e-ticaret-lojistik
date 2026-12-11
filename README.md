@@ -2,12 +2,12 @@
 
 ## 1. Proje ve Ekip Bilgileri
 
-- **Ekip Adı / Numarası:** [EKİP NO - EKİP ADI]
+- **Ekip Adı / Numarası:** 17 - K2F-Code
 - **Proje Konusu:** Bir e-ticaret şirketinin depolarını, siparişlerini ve kargolarını nesne yönelimli programlama (NYP) prensipleriyle yöneten modüler lojistik yönetim sistemi.
 
 | Üye Ad Soyad | GitHub Kullanıcı Adı | Sorumlu Olduğu Modül | Klasör Yolu |
 | :--- | :--- | :--- | :--- |
-| [Modül 1 Üyesi Ad Soyad] | [@kaanozdmir veya diğer kullanıcı adı] | Modül 1 – Depo Yönetim Modülü (`warehouse`) | `app/modules/module_1` |
+| Kaan Özdemir | kaanozdmir | Modül 1 – Depo Yönetim Modülü (`warehouse`) | `app/modules/module_1` |
 | Kaan BAYRAM | kaanbyrm0 | Modül 2 – Sipariş Yönetim Modülü (`order`) | `app/modules/module_2` |
 | Furkan Mert Şahin | YugitoNiii | Modül 3 – Kargo Yönetim Modülü (`shipment`) | `app/modules/module_3` |
 
@@ -35,7 +35,7 @@ python3 main.py
 
 ### 3.2. Modül Demoları
 ```bash
-python3 -m app.modules.module_1.demo
+python3 -m tests.module_1test
 python3 -m app.modules.module_2.demo
 python3 app/modules/module_3/demo.py
 ```
@@ -48,7 +48,7 @@ python3 -m unittest discover -s tests -v
 
 Modül bazında çalıştırmak için:
 ```bash
-python3 -m unittest -v tests.test_module_1
+python3 -m unittest -v module_1test
 python3 -m unittest -v tests.test_module_2
 python3 -m unittest -v tests.test_module_3
 ```
@@ -57,14 +57,14 @@ python3 -m unittest -v tests.test_module_3
 
 ## 4. Üyelerin Yazdığı Bölümler (Dosya ve Sınıf Bazında)
 
-- **[Modül 1 Üyesi Ad Soyad] – `module_1` (Depo Yönetim Modülü):**
+- **Kaan Özdemir – `module_1` (Depo Yönetim Modülü):**
   - `app/modules/module_1/base.py`: `StokUrunuBase` soyut temel sınıfı
   - `app/modules/module_1/implementations.py`: `StandartUrun`, `KirilabilirUrun`, `SogukZincirUrun`, `TehlikeliMaddeUrunu`, `AgirYukUrunu`
-  - `app/modules/module_1/repository.py`: Depo kayıt yönetimi sınıfı
+  - `app/modules/module_1/repository.py`: `DepoRepository`
   - `app/modules/module_1/service.py`: `DepoServisi`
   - `app/modules/module_1/raporlama.py`: `DepoRaporlayici`
-  - `app/modules/module_1/exceptions.py`: `AyniKayitHatasi`, `GecersizVeriHatasi`, `UrunBulunamadiHatasi`
-  - `app/modules/module_1/demo.py`, `tests/test_module_1.py`; `main.py` içinde 1. adım (depoya ürün ekleme)
+  - `app/modules/module_1/exceptions.py`: `DepoHatasi`, `StokYetersizHatasi`, `GecersizVeriHatasi`, `UrunBulunamadiHatasi`, `AyniKayitHatasi`, `RafKapasiteHatasi`
+  - `app/modules/module_1/demo.py`, `app/modules/module_1/__init__.py`, `tests/module_1test.py`; `main.py` içinde 1. adım (depoya ürün ekleme)
 
 - **Kaan BAYRAM – `module_2` (Sipariş Yönetim Modülü):**
   - `app/modules/module_2/base.py`: `OrderBase` soyut temel sınıfı
